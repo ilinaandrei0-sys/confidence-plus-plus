@@ -3,7 +3,6 @@ name: Confidence Plus Plus Scanner
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
