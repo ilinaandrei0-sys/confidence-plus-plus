@@ -1,9 +1,16 @@
 
-name: Confidence Plus Plus Scanner
+name: Confidence Plus Plus
 
 on:
-  schedule:
   workflow_dispatch:
+    inputs:
+      report_type:
+        description: "Alege raportul dorit"
+        required: true
+        type: choice
+        options:
+          - QUICK_PICKS
+          - EVENING_PREMIUM
 
 permissions:
   contents: read
@@ -13,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download project
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Python
@@ -24,7 +31,10 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run scanner
+      - name: Generate and send report
         env:
           API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          REPORT_TYPE: ${{ inputs.report_type }}
         run: python main.py
