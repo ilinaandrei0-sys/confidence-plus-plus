@@ -1,39 +1,38 @@
-
 name: Confidence Plus Plus
 
 on:
   workflow_dispatch:
     inputs:
       report_type:
-        description: "Choose your report"
+        description: "Alege raportul"
         required: true
         type: choice
         options:
           - QUICK_PICKS
           - EVENING_PREMIUM
 
-permissions:
-  contents: read
-
 jobs:
   scan:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Descarcă proiectul
         uses: actions/checkout@v4
 
-      - name: Setup Python
+      - name: Configurează Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
 
-      - name: Install dependencies
-        run: pip install -r requirements.txt
+      - name: Instalează dependențele
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
 
-      - name: Generate and send report
+      - name: Rulează Confidence Plus Plus
         env:
           SPORTAPI_KEY: ${{ secrets.SPORTAPI_KEY }}
+          SPORTDB_KEY: ${{ secrets.SPORTDB_KEY }}
           GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           REPORT_TYPE: ${{ inputs.report_type }}
