@@ -1,20 +1,17 @@
 
 import os
 import sys
-import json
 import logging
+import smtplib
 import requests
 
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-# CONFIGURATION
 API_URL = "https://v3.football.api-sports.io/fixtures"
-TIMEZONE = "Europe/Bucharest"
-
-LIVE_STATUSES = {
-    "1H", "HT", "2H", "ET", "BT", "P", "INT", "SUSP"
-}
+TZ = ZoneInfo("Europe/Bucharest")
 
 logging.basicConfig(
     level=logging.INFO,
@@ -22,28 +19,21 @@ logging.basicConfig(
 )
 
 
-def get_fixtures():
-    api_key = os.getenv("API_FOOTBALL_KEY")
+def get_matches():
+    key = os.getenv("API_FOOTBALL_KEY")
 
-    if not api_key:
-        raise RuntimeError("API_FOOTBALL_KEY is missing")
+    if not key:
+        raise RuntimeError("API_FOOTBALL_KEY missing")
 
-    now = datetime.now(ZoneInfo(TIMEZONE))
-    today = now.strftime("%Y-%m-%d")
-
-    headers = {
-        "x-apisports-key": api_key
-    }
-
-    params = {
-        "date": today,
-        "timezone": TIMEZONE
-    }
+    now = datetime.now(TZ)
 
     response = requests.get(
         API_URL,
-        headers=headers,
-        params=params,
+        headers={"x-apisports-key": key},
+        params={
+            "date": now.strftime("%Y-%m-%d"),
+            "timezone": "Europe/Bucharest"
+        },
         timeout=30
     )
 
@@ -51,123 +41,128 @@ def get_fixtures():
     data = response.json()
 
     if data.get("errors"):
-        raise RuntimeError(
-            "API error: " + str(data["errors"])
-        )
-
-    logging.info(
-        "API requests remaining: %s",
-        response.headers.get(
-            "x-ratelimit-requests-remaining",
-            "unknown"
-        )
-    )
+        raise RuntimeError(str(data["errors"]))
 
     return data.get("response", []), now
 
 
-def analyze_fixtures(fixtures, now):
-    live_matches = []
-    upcoming_matches = []
+def build_report(matches, report_type, now):
+    if report_type == "QUICK_PICKS":
+        title = "QUICK PICKS"
+        selected = []
 
-    for match in fixtures:
-        fixture = match.get("fixture", {})
-        teams = match.get("teams", {})
-        league = match.get("league", {})
-        status = fixture.get("status", {}).get("short")
+        for match in matches:
+            fixture = match["fixture"]
+            status = fixture["status"]["short"]
 
-        home = teams.get("home", {}).get("name", "Unknown")
-        away = teams.get("away", {}).get("name", "Unknown")
+            kickoff = datetime.fromisoformat(
+                fixture["date"].replace("Z", "+00:00")
+            ).astimezone(TZ)
+
+            minutes = (kickoff - now).total_seconds() / 60
+
+            if status == "NS" and 0 <= minutes <= 30:
+                selected.append(match)
+
+            elif status in {"1H", "HT", "2H", "ET"}:
+                selected.append(match)
+
+    elif report_type == "EVENING_PREMIUM":
+        title = "EVENING PREMIUM"
+        selected = []
+
+        for match in matches:
+            fixture = match["fixture"]
+            kickoff = datetime.fromisoformat(
+                fixture["date"].replace("Z", "+00:00")
+            ).astimezone(TZ)
+
+            if fixture["status"]["short"] == "NS":
+                if kickoff.hour >= 18:
+                    selected.append(match)
+
+    else:
+        raise ValueError("Invalid report type")
+
+    lines = [
+        f"{title}",
+        f"Generated: {now.strftime('%d.%m.%Y %H:%M')}",
+        "",
+        f"Matches found: {len(selected)}",
+        "",
+        "IMPORTANT: These are fixtures, not betting predictions."
+    ]
+
+    for match in selected:
+        fixture = match["fixture"]
+        teams = match["teams"]
+        league = match["league"]
+
+        home = teams["home"]["name"]
+        away = teams["away"]["name"]
 
         kickoff = datetime.fromisoformat(
             fixture["date"].replace("Z", "+00:00")
+        ).astimezone(TZ)
+
+        lines.append(
+            f"{home} - {away} | "
+            f"{league['name']} | "
+            f"{kickoff.strftime('%H:%M')} | "
+            f"Status: {fixture['status']['short']}"
         )
 
-        kickoff = kickoff.astimezone(
-            ZoneInfo(TIMEZONE)
-        )
+    if not selected:
+        lines.append("No matching fixtures found.")
 
-        item = {
-            "id": fixture.get("id"),
-            "home": home,
-            "away": away,
-            "league": league.get("name"),
-            "kickoff": kickoff.isoformat(),
-            "status": status
-        }
+    return title, "\n".join(lines)
 
-        if status in LIVE_STATUSES:
-            live_matches.append(item)
 
-        elif status == "NS":
-            minutes = (
-                kickoff - now
-            ).total_seconds() / 60
+def send_email(subject, body):
+    address = os.getenv("GMAIL_ADDRESS")
+    password = os.getenv("GMAIL_APP_PASSWORD")
 
-            if 0 <= minutes <= 30:
-                item["minutes_until_start"] = round(
-                    minutes, 1
-                )
-                upcoming_matches.append(item)
+    if not address or not password:
+        raise RuntimeError("Gmail secrets missing")
 
-    return live_matches, upcoming_matches
+    message = MIMEMultipart()
+    message["From"] = address
+    message["To"] = address
+    message["Subject"] = subject
+
+    message.attach(MIMEText(body, "plain", "utf-8"))
+
+    with smtplib.SMTP("smtp.gmail.com", 587) as server:
+        server.starttls()
+        server.login(address, password)
+        server.send_message(message)
+
+    logging.info("Email sent successfully")
 
 
 def main():
-    logging.info("CONFIDENCE ++ starting")
-    logging.info("Football scanner initialized")
+    report_type = os.getenv("REPORT_TYPE")
 
-    try:
-        fixtures, now = get_fixtures()
+    if report_type not in {
+        "QUICK_PICKS",
+        "EVENING_PREMIUM"
+    }:
+        raise RuntimeError("Invalid REPORT_TYPE")
 
-        live, upcoming = analyze_fixtures(
-            fixtures, now
-        )
+    matches, now = get_matches()
 
-        logging.info("Total fixtures today: %s", len(fixtures))
-        logging.info("Live matches: %s", len(live))
-        logging.info("Starting within 30 minutes: %s", len(upcoming))
+    subject, body = build_report(
+        matches,
+        report_type,
+        now
+    )
 
-        for match in live:
-            logging.info(
-                "LIVE | %s vs %s | %s",
-                match["home"],
-                match["away"],
-                match["league"]
-            )
-
-        for match in upcoming:
-            logging.info(
-                "UPCOMING | %s vs %s | starts in %s minutes",
-                match["home"],
-                match["away"],
-                match["minutes_until_start"]
-            )
-
-        os.makedirs("data", exist_ok=True)
-
-        with open(
-            "data/fixtures_today.json",
-            "w",
-            encoding="utf-8"
-        ) as file:
-            json.dump(
-                {
-                    "updated_at": now.isoformat(),
-                    "live": live,
-                    "upcoming": upcoming
-                },
-                file,
-                ensure_ascii=False,
-                indent=2
-            )
-
-        logging.info("Fixture scan completed successfully")
-
-    except Exception as error:
-        logging.error("Scanner failed: %s", error)
-        sys.exit(1)
+    send_email(subject, body)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        logging.exception("Bot failed")
+        sys.exit(1)
