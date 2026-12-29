@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       report_type:
-        description: "Alege raportul dorit"
+        description: "Choose your report"
         required: true
         type: choice
         options:
@@ -33,7 +33,7 @@ jobs:
 
       - name: Generate and send report
         env:
-          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          SPORTAPI_KEY: ${{ secrets.SPORTAPI_KEY }}
           GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           REPORT_TYPE: ${{ inputs.report_type }}
